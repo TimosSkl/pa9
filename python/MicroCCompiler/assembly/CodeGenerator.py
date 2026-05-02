@@ -42,11 +42,11 @@ class CodeGenerator(AbstractASTVisitor):
     '''
 
     sym = node.getSymbol()
-
+ 
     co = CodeObject(sym)
     co.lval = True
     co.type = node.getType()
-
+ 
     return co
 
 
@@ -115,13 +115,7 @@ class CodeGenerator(AbstractASTVisitor):
     
     co.code.extend(right.code)
   
-    #Step 2a: check if left child is an lval or rval; if lval, rvalify
 
-    #Step 3: generate correct binop.  8 cases for 4 ops, float vs. int. for 4 arithmetic ops.
-
-    if left.type != right.type:
-      print("Incompatible types in binary operation!\n")
-    
     # Get appropriate new temporary for result of operation
     if left.type == Scope.Type.INT:
       #print("Processing binop with INTs")
@@ -134,8 +128,6 @@ class CodeGenerator(AbstractASTVisitor):
         newcode = Mul(left.temp, right.temp, newtemp)
       elif optype == "OpType.DIV":
         newcode = Div(left.temp, right.temp, newtemp)
-      else:
-        print("Bad operation in binop!\n")
 
 
     elif left.type == Scope.Type.FLOAT:
@@ -148,11 +140,6 @@ class CodeGenerator(AbstractASTVisitor):
         newcode = FMul(left.temp, right.temp, newtemp)
       elif optype == "OpType.DIV":
         newcode = FDiv(left.temp, right.temp, newtemp)
-      else:
-        print("Bad operation in binop!\n")
-
-    else:
-      print("Bad type in binary op!\n")
 
 
     #Step 4: update temp, lval etc., return code object
@@ -190,8 +177,6 @@ class CodeGenerator(AbstractASTVisitor):
       temp = self.generateTemp(Scope.Type.FLOAT)
       co.code.append(FNeg(src=expr.temp, dest=temp))
 
-    else:
-      raise Exception("Non int/float type in unary op!")
 
     co.type = expr.type
     co.temp = temp
@@ -205,30 +190,37 @@ class CodeGenerator(AbstractASTVisitor):
     Copy from PA8
     '''
     co = CodeObject()
-
-
+ 
     if right.lval:
-      right=self.rvalify(right)
-
+      right = self.rvalify(right)
+ 
     co.code.extend(right.code)
+ 
+    assert left.lval is True
+ 
+    address = self.generateAddrFromVariable(left)
+ 
+    if left.getSTE().isLocal():
+     
 
-    assert left.lval is True 
+      tempa = self.generateTemp(Scope.Type.INT)
+      if left.type == Scope.Type.INT:
+        co.code.append(Sw(right.temp, 'fp', address))
+      elif left.type == Scope.Type.FLOAT:
+        co.code.append(Fsw(right.temp, 'fp', address))
+    else:
+      
 
-    tempa=self.generateTemp(Scope.Type.INT)
-    address= self.generateAddrFromVariable(left)
-    co.code.append(La(tempa, address))
-
-    if left.type == Scope.Type.INT:
-      co.code.append(Sw(right.temp, tempa, '0'))
-    
-    elif left.type == Scope.Type.FLOAT:
-      co.code.append(Fsw(right.temp, tempa, '0'))
-
+      tempa = self.generateTemp(Scope.Type.INT)
+      co.code.append(La(tempa, address))
+      if left.type == Scope.Type.INT:
+        co.code.append(Sw(right.temp, tempa, '0'))
+      elif left.type == Scope.Type.FLOAT:
+        co.code.append(Fsw(right.temp, tempa, '0'))
+ 
     co.lval = False
     co.type = left.type
-
-
-
+ 
     return co
 
   def postprocessStatementListNode(self, node: StatementListNode, statements: list) -> CodeObject:
@@ -252,32 +244,33 @@ class CodeGenerator(AbstractASTVisitor):
     Copy from PA8
     '''
     co = CodeObject()
-
-
-
+ 
     assert(var.isVar())
-
+ 
+    address = self.generateAddrFromVariable(var)
+ 
     if var.type is Scope.Type.INT:
       temp = self.generateTemp(Scope.Type.INT)
       co.code.append(GetI(temp))
-      address = self.generateAddrFromVariable(var)
-      temp2 = self.generateTemp(Scope.Type.INT)
-      co.code.append(La(temp2, address))
-      co.code.append(Sw(temp, temp2, '0'))
-
+      if var.getSTE().isLocal():
+        co.code.append(Sw(temp, 'fp', address))
+      else:
+        temp2 = self.generateTemp(Scope.Type.INT)
+        co.code.append(La(temp2, address))
+        co.code.append(Sw(temp, temp2, '0'))
+ 
     elif var.type is Scope.Type.FLOAT:
       temp = self.generateTemp(Scope.Type.FLOAT)
       co.code.append(GetF(temp))
-      address = self.generateAddrFromVariable(var)
-      temp2 = self.generateTemp(Scope.Type.INT)
-      co.code.append(La(temp2, address))
-      co.code.append(Fsw(temp, temp2, '0'))
-      
-
-    else:
-      raise Exception("Bad type in read node")
-    
+      if var.getSTE().isLocal():
+        co.code.append(Fsw(temp, 'fp', address))
+      else:
+        temp2 = self.generateTemp(Scope.Type.INT)
+        co.code.append(La(temp2, address))
+        co.code.append(Fsw(temp, temp2, '0'))
+ 
     return co
+
 	 
 
   def postprocessWriteNode(self, node: WriteNode, expr: CodeObject) -> CodeObject:
@@ -285,29 +278,35 @@ class CodeGenerator(AbstractASTVisitor):
     Copy from PA8
     '''
     co = CodeObject()
-
-
-
+ 
     if expr.lval:
-      expr= self.rvalify(expr)
-    
+      if expr.type==Scope.Type.STRING:
+        address= self.generateAddrFromVariable(expr)
+        temp= self.generateTemp(Scope.Type.INT)
+        co.code.append(La(temp,address))
+        expr= CodeObject()
+        expr.temp=temp
+        expr.type=Scope.Type.STRING
+        expr.lval=False
+      else:
+        expr = self.rvalify(expr)
+ 
     co.code.extend(expr.code)
-
+ 
     if expr.type == Scope.Type.INT:
       co.code.append(PutI(expr.temp))
-
+ 
     elif expr.type == Scope.Type.FLOAT:
       co.code.append(PutF(expr.temp))
-    
+ 
     elif expr.type == Scope.Type.STRING:
       co.code.append(PutS(expr.temp))
-
+ 
     co.lval = False
-    co.type = None 
-
-
-
+    co.type = None
+ 
     return co
+	
 
 
 
@@ -316,168 +315,43 @@ class CodeGenerator(AbstractASTVisitor):
     '''
     NEW:
     '''
-    node.setOp(node.getReversedOp(node.getOp())) # Reverse comparison type
-    
+ 
     co = CodeObject()
 
-
     if left.lval:
-      left= self.rvalify(left)
+        left = self.rvalify(left)
     co.code.extend(left.code)
 
     if right.lval:
-      right= self.rvalify(right)
+        right = self.rvalify(right)
     co.code.extend(right.code)
 
-    co.temp=left.temp
-    co.temp2=right.temp
-    co.type=left.type
-    co.lval=False
-
-
-
-    if left.type==Scope.Type.FLOAT:
-
-      rop=node.getOp()
-      cmptmp=self.generateTemp(Scope.Type.INT)
-
-
-      if rop == CondNode.OpType.NE:
-
-        co.code.append(Feq(left.temp, right.temp, cmptmp))
-      
-      elif rop == CondNode.OpType.EQ:
-
-        co.code.append(Feq(left.temp, right.temp, cmptmp))
-
-      elif rop == CondNode.OpType.GE:
-
-        co.code.append(Flt(left.temp, right.temp, cmptmp))
-
-      elif rop == CondNode.OpType.GT:
-
-        co.code.append(Fle(left.temp, right.temp, cmptmp))
-
-      elif rop == CondNode.OpType.LE:
-
-        co.code.append(Flt(right.temp, left.temp, cmptmp))
-
-      elif rop == CondNode.OpType.LT:
-
-        co.code.append(Fle(right.temp, left.temp, cmptmp))
-
-      co.temp=cmptmp
-      co.temp2=None
-
-
-
-
-
-
-    return co
-
-
-
-
-  def postprocessIfStatementNode(self, node: IfStatementNode, cond: CodeObject, tlist: CodeObject, elist: CodeObject) -> CodeObject:
-    '''
-    NEW
-    '''
-    self._incrnumCtrlStruct()
-    labelnum = self._getnumCtrlStruct()
-    
-    co = CodeObject()
-
-
-    elseLabel= self._generateElseLabel(labelnum)
-
-    doneLabel= self._generateDoneLabel(labelnum)
-
-    co.code.extend(cond.code)
-
-    if elist is not None:
-
-      if cond.type == Scope.Type.INT:
-        op = node.getCondExpr().getOp()
-
-
-        if op == CondNode.OpType.LT: 
-          co.code.append(Blt(cond.temp, cond.temp2, elseLabel))
-
-        elif op == CondNode.OpType.LE: 
-          co.code.append(Ble(cond.temp, cond.temp2, elseLabel))
-
-        elif op == CondNode.OpType.GT: 
-          co.code.append(Bgt(cond.temp, cond.temp2, elseLabel))
-
-        elif op == CondNode.OpType.GE: 
-          co.code.append(Bge(cond.temp, cond.temp2, elseLabel))
-
-        elif op == CondNode.OpType.EQ: 
-          co.code.append(Beq(cond.temp, cond.temp2, elseLabel))
-
-        elif op == CondNode.OpType.NE: 
-          co.code.append(Bne(cond.temp, cond.temp2, elseLabel))
-
-        else:
-
-          op= node.getCondExpr().getOp()
-
-          if op == CondNode.OpType.NE: 
-            co.code.append(Bne(cond.temp, 't0', elseLabel))
-
-          else:
-            co.code.append(Beq(cond.temp, 't0', elseLabel))
-
-
-        co.code.extend(tlist.code)
-        co.code.append(J(doneLabel))
-        co.code.append(Label(elseLabel))
-        co.code.extend(elist.code)
-
-      else:
-          
-        if cond.type == Scope.Type.INT:
-
-          op= node.getCondExpr().getOp()
-
-          if op == CondNode.OpType.LT: 
-            co.code.append(Blt(cond.temp, cond.temp2, doneLabel))
-
-          elif op == CondNode.OpType.LE: 
-            co.code.append(Ble(cond.temp, cond.temp2, doneLabel))
-
-          elif op == CondNode.OpType.GT: 
-            co.code.append(Bgt(cond.temp, cond.temp2, doneLabel))
-
-          elif op == CondNode.OpType.GE: 
-            co.code.append(Bge(cond.temp, cond.temp2, doneLabel))
-
-          elif op == CondNode.OpType.EQ: 
-            co.code.append(Beq(cond.temp, cond.temp2, doneLabel))
-
-          elif op == CondNode.OpType.NE: 
-            co.code.append(Bne(cond.temp, cond.temp2, doneLabel))
-
-        else: 
-
-          op= node.getCondExpr().getOp()
-
-          if op == CondNode.OpType.NE:
-            co.code.append(Bne(cond.temp, 'to', doneLabel))
-
-          else: 
-            co.code.append(Beq(cond.temp, 'to', doneLabel))
-
-            co.code.extend(tlist.code)
-
-    co.code.append(Label(doneLabel))
+    co.temp = left.temp
+    co.temp2 = right.temp
+    co.type = left.type
     co.lval = False
-      
-    co.type= None
+
+    if left.type == Scope.Type.FLOAT:
+        rop = node.getOp()
+        cmptmp = self.generateTemp(Scope.Type.INT)
+
+        if rop == '>=':
+            co.code.append(Fle(right.temp, left.temp, cmptmp))
+        elif rop == '>':
+            co.code.append(Flt(right.temp, left.temp, cmptmp))
+        elif rop == '<=':
+            co.code.append(Fle(left.temp, right.temp, cmptmp))
+        elif rop == '<':
+            co.code.append(Flt(left.temp, right.temp, cmptmp))
+        elif rop == '==':
+            co.code.append(Feq(left.temp, right.temp, cmptmp))
+        elif rop == '!=':
+            co.code.append(Feq(left.temp, right.temp, cmptmp))
+
+        co.temp = cmptmp
+        co.temp2 = None
 
     return co
-
 
 
   def postprocessWhileNode(self, node: WhileNode, cond: CodeObject, wlist:
@@ -488,56 +362,120 @@ class CodeGenerator(AbstractASTVisitor):
     self._incrnumCtrlStruct()
     labelnum = self._getnumCtrlStruct()
     co = CodeObject()
-
-    loopLabel=self._generateLoopLabel(labelnum)
-    doneLabel=self._generateDoneLabel(labelnum)
-
+ 
+    loopLabel = self._generateLoopLabel(labelnum)
+    doneLabel = self._generateDoneLabel(labelnum)
+ 
     co.code.append(Label(loopLabel))
     co.code.extend(cond.code)
-
+ 
     if cond.type == Scope.Type.INT:
-      op = node.getCond().getOP()
-
-      if op == CondNode.OpType.LT: 
-            co.code.append(Blt(cond.temp, cond.temp2, doneLabel))
-
-      elif op == CondNode.OpType.LE: 
-            co.code.append(Ble(cond.temp, cond.temp2, doneLabel))
-
-      elif op == CondNode.OpType.GT: 
-            co.code.append(Bgt(cond.temp, cond.temp2, doneLabel))
-
-      elif op == CondNode.OpType.GE: 
-            co.code.append(Bge(cond.temp, cond.temp2, doneLabel))
-
-      elif op == CondNode.OpType.EQ: 
-            co.code.append(Beq(cond.temp, cond.temp2, doneLabel))
-
-      elif op == CondNode.OpType.NE: 
-            co.code.append(Bne(cond.temp, cond.temp2, doneLabel))
-
-    else: 
-      
-      op= node.getCondExpr().getOp()
-
-      if op == CondNode.OpType.NE:
-        co.code.append(Bne(cond.temp, 'to', doneLabel))
-
-      else: 
-        co.code.append(Beq(cond.temp, 'to', doneLabel))
-
+      op = node.getCond().getOp()
+ 
+      if op == '<':
+        co.code.append(Blt(cond.temp, cond.temp2, doneLabel))
+      elif op == '<=':
+        co.code.append(Ble(cond.temp, cond.temp2, doneLabel))
+      elif op == '>':
+        co.code.append(Bgt(cond.temp, cond.temp2, doneLabel))
+      elif op == '>=':
+        co.code.append(Bge(cond.temp, cond.temp2, doneLabel))
+      elif op == '==':
+        co.code.append(Beq(cond.temp, cond.temp2, doneLabel))
+      elif op == '!=':
+        co.code.append(Bne(cond.temp, cond.temp2, doneLabel))
+ 
+    else:
+      op = node.getCond().getOp()
+      if op == '!=':
+        co.code.append(Beq(cond.temp, 'zero', doneLabel))
+      else:
+        co.code.append(Bne(cond.temp, 'zero', doneLabel))
+ 
     co.code.extend(wlist.code)
     co.code.append(J(loopLabel))
     co.code.append(Label(doneLabel))
-
-    co.lval=False
-    co.type=None
-
+ 
+    co.lval = False
+    co.type = None
+ 
     return co
   
 
 
-  
+  def postprocessIfStatementNode(self, node: IfStatementNode, cond: CodeObject, tlist: CodeObject, elist: CodeObject) -> CodeObject:
+    self._incrnumCtrlStruct()
+    labelnum = self._getnumCtrlStruct()
+
+    co = CodeObject()
+    elseLabel = self._generateElseLabel(labelnum)
+    doneLabel = self._generateDoneLabel(labelnum)
+
+    co.code.extend(cond.code)
+
+    if elist is not None:
+        if cond.type == Scope.Type.INT:
+            op = node.getCondExpr().getOp()
+            if op == '<':
+                co.code.append(Blt(cond.temp, cond.temp2, elseLabel))
+            elif op == '<=':
+                co.code.append(Ble(cond.temp, cond.temp2, elseLabel))
+            elif op == '>':
+                co.code.append(Bgt(cond.temp, cond.temp2, elseLabel))
+            elif op == '>=':
+                co.code.append(Bge(cond.temp, cond.temp2, elseLabel))
+            elif op == '==':
+                co.code.append(Beq(cond.temp, cond.temp2, elseLabel))
+            elif op == '!=':
+                co.code.append(Bne(cond.temp, cond.temp2, elseLabel))
+            co.code.extend(tlist.code)
+            co.code.append(J(doneLabel))
+            co.code.append(Label(elseLabel))
+            co.code.extend(elist.code)
+        else:
+            op = node.getCondExpr().getOp()
+            if op == '!=':
+                co.code.append(Bne(cond.temp, 'zero', elseLabel))
+            else:
+                co.code.append(Beq(cond.temp, 'zero', elseLabel))
+            co.code.extend(tlist.code)
+            co.code.append(J(doneLabel))
+            co.code.append(Label(elseLabel))
+            co.code.extend(elist.code)
+    else:
+        if cond.type == Scope.Type.INT:
+            op = node.getCondExpr().getOp()
+            if op == '<':
+                co.code.append(Blt(cond.temp, cond.temp2, doneLabel))
+            elif op == '<=':
+                co.code.append(Ble(cond.temp, cond.temp2, doneLabel))
+            elif op == '>':
+                co.code.append(Bgt(cond.temp, cond.temp2, doneLabel))
+            elif op == '>=':
+                co.code.append(Bge(cond.temp, cond.temp2, doneLabel))
+            elif op == '==':
+                co.code.append(Beq(cond.temp, cond.temp2, doneLabel))
+            elif op == '!=':
+                co.code.append(Bne(cond.temp, cond.temp2, doneLabel))
+            co.code.extend(tlist.code)
+        else:
+            op = node.getCondExpr().getOp()
+            if op == '!=':
+                co.code.append(Bne(cond.temp, 'zero', doneLabel))
+            else:
+                co.code.append(Beq(cond.temp, 'zero', doneLabel))
+            co.code.extend(tlist.code)
+
+    co.code.append(Label(doneLabel))
+    co.lval = False
+    co.type = None
+    return co
+
+
+
+
+
+
   def postprocessReturnNode(self, node: ReturnNode, retExpr: CodeObject) -> CodeObject:
     ''' 
     Copy from PA8
@@ -581,32 +519,42 @@ class CodeGenerator(AbstractASTVisitor):
 
     assert(lco.lval is True)
     assert(lco.isVar() is True)
-
-
+ 
     co = CodeObject()
-
-
     address = self.generateAddrFromVariable(lco)
-    temp1 = self.generateTemp(Scope.Type.INT) # Addresses are always ints
-    co.code.append(La(temp1, address)) # Load address (global only)
+    temp=None
+ 
+    if lco.getSTE().isLocal():
+ 
+      if lco.type == Scope.Type.INT:
+        temp = self.generateTemp(Scope.Type.INT)
+        co.code.append(Lw(temp, 'fp', address))
+      elif lco.type == Scope.Type.FLOAT:
+        temp = self.generateTemp(Scope.Type.FLOAT)
+        co.code.append(Flw(temp, 'fp', address))
+      else:
+        raise Exception("wrong rval type")
 
-    if lco.type is Scope.Type.INT:
-      temp2 = self.generateTemp(Scope.Type.INT)
-      co.code.append(Lw(temp2, temp1, '0'))
 
-    elif lco.type is Scope.Type.FLOAT:
-      temp2 = self.generateTemp(Scope.Type.FLOAT)
-      co.code.append(Flw(temp2, temp1, '0'))
 
     else:
-      raise Exception("Bad type in rvalify!")
 
+      temp1 = self.generateTemp(Scope.Type.INT)
+      co.code.append(La(temp1, address))
+      if lco.type == Scope.Type.INT:
+        temp = self.generateTemp(Scope.Type.INT)
+        co.code.append(Lw(temp, temp1, '0'))
+      elif lco.type == Scope.Type.FLOAT:
+        temp = self.generateTemp(Scope.Type.FLOAT)
+        co.code.append(Flw(temp, temp1, '0'))
+      else:
+
+        raise Exception("wrong rval type")
+ 
     co.type = lco.type
     co.lval = False
-    co.temp = temp2
-
-
-
+    co.temp = temp
+ 
     return co
     
   def generateAddrFromVariable(self, lco: CodeObject) -> str:
